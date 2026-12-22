@@ -1,0 +1,103 @@
+# config.yaml — mọi lựa chọn của thí nghiệm nằm ở đây, code chỉ đọc file này.
+# Report nên ghi lại đúng nội dung file này.
+# Ngày để trong dấu nháy "..." để YAML đọc thành chuỗi, không tự đổi thành kiểu ngày.
+
+symbols: [TSLA, BMRN]
+
+dates:
+  warmup_start: "2026-04-23" # ngày giao dịch đầu tiên của warm-up (đủ 90 ngày giao dịch tới 31/08)
+  eval_start: "2026-09-01"
+  eval_end: "2026-11-30"
+
+market:
+  timezone: "America/New_York"
+  close_time: "16:00" # tin đăng từ mốc này trở đi được tính cho ngày giao dịch kế tiếp
+
+# Bài báo "đúng công ty" nếu tiêu đề hoặc tóm tắt chứa ít nhất một từ khoá (không phân biệt hoa/thường).
+# Sửa danh sách này rồi chạy lại data/group_news.py, không cần tải lại tin.
+keywords:
+  TSLA: [tesla, tsla, cybertruck]
+  BMRN: [biomarin, bmrn, voxzogo]
+
+news:
+  max_articles_per_day: 50 # lựa chọn của ta; repo không giới hạn trong code (nguồn Yahoo của repo chỉ trả vài bài/ngày)
+  max_chars_per_article: 800 # theo repo: mỗi bài cắt còn 800 ký tự
+
+# Model tóm tắt tin: MỘT model dùng chung cho mọi agent (paper dùng GPT-5-nano; model này đã bị OpenAI ngừng).
+summarizer:
+  provider: "openai" # openai | ollama | vllm
+  model: "gpt-5.6-luna" # bản kế nhiệm gpt-5-nano (model của paper, đã ngừng 11/12/2026); mốc kiến thức 16/02/2026
+  temperature: null # null = không gửi. Dòng gpt-5 chỉ nhận giá trị mặc định
+  reasoning_effort: null # null = mặc định của model, giống repo AMA
+  no_think: false # true khi dùng Qwen3 (thêm "/no_think" để tắt suy nghĩ dài)
+  context_tokens: 272000 # giữ dưới 272k: trên mức này giá input của gpt-5.6-luna tăng gấp đôi
+  # --- Phương án chạy local, free (bỏ dấu # ở 6 dòng dưới và thêm # vào 6 dòng trên) ---
+  # provider: "ollama"
+  # model: "qwen3-8b-16k"
+  # temperature: 0.3
+  # reasoning_effort: null
+  # no_think: true
+  # context_tokens: 16384
+
+# Backbone cho agent: tên ngắn -> cách gọi. run_backtest chạy mỗi agent với từng backbone trong list này.
+# Mốc kiến thức: model phải ra mắt TRƯỚC ngày bắt đầu warm-up (23/04/2026). Cả 5 model dưới đây đều thoả (xem roadmap).
+# reasoning_effort: "none" -> tắt chế độ suy nghĩ, cho gần với các backbone không suy luận trong paper
+# (GPT-4o, GPT-4.1, ...) và chạy nhanh hơn nhiều. Ollama giấu phần suy nghĩ trong trường "reasoning" riêng,
+# nên câu trả lời trông vẫn sạch dù model đã suy nghĩ rất lâu -> xem cột reasoning_chars trong log để kiểm tra.
+backbones:
+  # ---- Chạy trên máy nhà (Ollama). Mỗi model tạo bản context 16k bằng Modelfile, vd:
+  #      printf "FROM gemma3:12b\nPARAMETER num_ctx 16384\n" > Modelfile.g3 && ollama create gemma3-12b-16k -f Modelfile.g3
+  qwen3.5-9b:
+    provider: "ollama"
+    model: "qwen3.5-9b-16k"
+    reasoning_effort: "none" # cách DUY NHẤT tắt suy nghĩ qua API /v1 của Ollama ("/no_think" không có tác dụng với Qwen3.5)
+  gemma3-12b:
+    provider: "ollama"
+    model: "gemma3-12b-16k"
+    reasoning_effort: null # Gemma 3 không có chế độ suy nghĩ -> không gửi
+  gemma4-e4b:
+    provider: "ollama"
+    model: "gemma4-e4b-16k"
+    reasoning_effort: "none" # kiểm tra cột reasoning_chars trong log: phải bằng 0
+  # ---- Chạy trên Colab A100 bằng vLLM, 4-bit (xem colab/run_investor_colab.ipynb).
+  #      "model" phải trùng --served-model-name khi bật vLLM.
+  #      Tắt suy nghĩ bằng flag của server: --default-chat-template-kwargs '{"enable_thinking": false}'
+  qwen3.5-27b:
+    provider: "vllm"
+    model: "qwen3.5-27b"
+    reasoning_effort: null # không gửi; suy nghĩ đã tắt ở server. Checkpoint: Qwen/Qwen3.5-27B-GPTQ-Int4
+  gemma4-31b:
+    provider: "vllm"
+    model: "gemma4-31b"
+    reasoning_effort: null # như trên. Checkpoint: google/gemma-4-31B-it-qat-w4a16-ct
+
+# InvestorAgent (InvestorBench / FinMem). Tham số memory theo Appendix A của paper InvestorBench,
+# KHÔNG theo repo (repo dùng Q shallow = 3, thưởng ±18, ...; xem claude/investorbench-repo-vs-paper.md).
+investor:
+  embedder: "Qwen/Qwen3-Embedding-0.6B" # sentence-transformers, chạy local; đổi 21/12 (trước: "BAAI/bge-small-en-v1.5"); "hashing" = chỉ để test
+  # Instruction đặt trước câu truy vấn (chỉ Qwen3-Embedding cần; với bge để null). Ký ức thì không có instruction.
+  embedder_query_instruction: "Instruct: Given a stock's company profile and today's news, retrieve past news and trading lessons that are most useful for today's trading decision\nQuery:"
+  embedder_device: null # null = tự chọn (có GPU thì dùng); "cpu" nếu GPU hết bộ nhớ
+  top_k: 5 # số ký ức lấy ra từ MỖI lớp
+  momentum_days: 3 # % thay đổi giá 3 ngày -> chọn tính cách risk-seeking / risk-averse
+  seed: 0 # cho việc chọn ngẫu nhiên giá trị importance khởi tạo
+  memory:
+    Q: { shallow: 14, intermediate: 90, deep: 365 } # độ bền recency (ngày lịch)
+    alpha: { shallow: 0.9, intermediate: 0.967, deep: 0.988 } # cơ số suy giảm importance mỗi ngày
+    init_values: [40, 60, 80] # giá trị importance khởi tạo có thể có
+    init_probs: # xác suất chọn 40/60/80 theo lớp
+      shallow: [0.8, 0.15, 0.05]
+      intermediate: [0.05, 0.8, 0.15]
+      deep: [0.05, 0.15, 0.8]
+    reward: 5 # cộng vào ký ức được trích dẫn khi quyết định có lãi
+    promote: { shallow: 3, intermediate: 3 } # LỰA CHỌN CỦA TA (paper không nêu ngưỡng): được thưởng đủ N lần ở lớp hiện tại -> lên lớp sâu hơn
+    purge: { recency: 0.05, importance: 5 } # xoá ký ức khi recency < 0.05 hoặc importance < 5
+  profiles:
+    TSLA: "Tesla, Inc. (TSLA): US electric-vehicle, energy-storage and autonomy/AI company listed on NASDAQ."
+    BMRN: "BioMarin Pharmaceutical Inc. (BMRN): US biotechnology company developing therapies for rare genetic diseases, listed on NASDAQ."
+
+# Siêu tham số theo Table 2 của paper (dùng ở các bước sau)
+agent:
+  temperature: 0.5
+  retries: 3
+  decision_memory: 7 # số ngày giá / hành động gần nhất đưa vào prompt

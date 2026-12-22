@@ -1,0 +1,16 @@
+.env
+/data/*
+!/data/*.py
+/.vscode
+/.ruff_cache
+/ama_colab.zip
+
+# Python cache
+__pycache__/
+
+# Experiment outputs (results/, results_rep*/, results_bge_rep*/, results_colab/)
+/results*/
+*.log
+
+# Personal overnight run script
+/overnight.sh
