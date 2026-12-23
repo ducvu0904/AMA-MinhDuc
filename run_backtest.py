@@ -10,6 +10,7 @@ Với mỗi tổ hợp (agent, backbone, mã):
            agent.update(obs_eval, action, lợi nhuận t -> t+1)   (agent học tiếp; Vanilla bỏ qua)
     3. Mỗi ngày ghi một dòng vào log, ngay sau khi có kết quả:
            results/decisions/<agent>__<backbone>__<mã>.jsonl
+       Agent có trace (TradeAgent) ghi thêm chi tiết mỗi ngày vào results/traces/<agent>__<backbone>__<mã>/<ngày>.json
 
 Chạy tiếp khi bị ngắt: ngày đã có trong log thì bỏ qua. Agent có trạng thái (memory) được lưu sau mỗi ngày
 và đọc lại khi chạy tiếp (results/state/...). Muốn chạy lại từ đầu thì xoá file log và file state tương ứng.
@@ -30,11 +31,13 @@ import yaml
 
 from agents.vanilla import VanillaAgent
 from agents.investor.agent import InvestorAgent
+from agents.trade.agent import TradeAgent
 
 # Bảng tra: tên agent (gõ ở dòng lệnh) -> class. Thêm agent mới chỉ cần thêm một dòng ở đây.
 AGENTS = {
     "Vanilla": VanillaAgent,
     "InvestorAgent": InvestorAgent,
+    "TradeAgent": TradeAgent,
 }
 
 
@@ -91,7 +94,27 @@ def eval_record(obs, out, elapsed):
             "parse_ok": out.get("parse_ok"), "attempts": out.get("attempts"),
             "elapsed_s": elapsed, "completion_tokens": out.get("completion_tokens"),
             "reasoning_chars": out.get("reasoning_chars"), "raw": out.get("raw"),
-            "cited": out.get("cited"), "memory": out.get("memory")}   # memory: số ký ức mỗi lớp (InvestorAgent)
+            "cited": out.get("cited"), "memory": out.get("memory"),   # memory: số ký ức mỗi lớp (InvestorAgent)
+            "extra": out.get("extra")}   # extra: thông tin riêng của agent (TradeAgent), agent khác là None
+
+
+def write_trace(out_dir, tag, date, trace):
+    """
+    Ghi trace (chi tiết một ngày) ra <out_dir>/traces/<tag>/<date>.json. Ngày chạy lại thì ghi đè file cũ.
+
+    Tham số:
+        out_dir: thư mục kết quả; tag: "<agent>__<backbone>__<mã>"; date: chuỗi "YYYY-MM-DD", dùng làm tên file;
+        trace: dict từ agent.pop_trace(), hoặc None (Vanilla, InvestorAgent) -> không ghi và không tạo thư mục.
+    """
+    if trace is None:
+        return
+    folder = f"{out_dir}/traces/{tag}"
+    os.makedirs(folder, exist_ok=True)
+    path = f"{folder}/{date}.json"
+    # Ghi ra file tạm rồi os.replace (đổi tên trong một bước): bị ngắt giữa chừng cũng không để lại file hỏng
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(trace, f, ensure_ascii=False, indent=2)
+    os.replace(path + ".tmp", path)
 
 
 def recover_last_record(agent, dataset, done, log_path):
@@ -128,6 +151,7 @@ def run_one(agent_cls, backbone, symbol, cfg, limit=None, out="results"):
     tag = f"{agent.name}__{backbone}__{symbol}"
     log_path = f"{out}/decisions/{tag}.jsonl"   # out: thư mục kết quả (mặc định "results"; xem --out)
     state_path = f"{out}/state/{tag}.pkl"
+    out_dir = out   # giữ lại thư mục kết quả: trong vòng lặp eval, "out" là kết quả của agent.decide()
 
     done = read_done_dates(log_path)
     if done:
@@ -152,7 +176,9 @@ def run_one(agent_cls, backbone, symbol, cfg, limit=None, out="results"):
                 t0 = time.time()
                 info = agent.warmup(obs) or {}   # "x or {}": nếu x là None thì dùng dict rỗng
                 rec = warmup_record(obs, info, round(time.time() - t0, 2))
-                # Lưu state TRƯỚC rồi mới ghi log (xem recover_last_record)
+                # Thứ tự: trace -> state -> log. State phải TRƯỚC log (xem recover_last_record);
+                # trace trước state để ngày đã lưu state luôn có trace
+                write_trace(out_dir, tag, obs["date"], agent.pop_trace())
                 agent.save_state(state_path)
                 log.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 log.flush()   # ghi ra đĩa ngay, để bị ngắt cũng không mất dòng vừa xong
@@ -174,6 +200,7 @@ def run_one(agent_cls, backbone, symbol, cfg, limit=None, out="results"):
             agent.update(obs_eval, out["action"], ret)
 
             rec = eval_record(obs, out, elapsed)
+            write_trace(out_dir, tag, obs["date"], agent.pop_trace())
             agent.save_state(state_path)   # state trước, log sau (xem recover_last_record)
             log.write(json.dumps(rec, ensure_ascii=False) + "\n")
             log.flush()

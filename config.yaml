@@ -97,6 +97,19 @@ investor:
     TSLA: "Tesla, Inc. (TSLA): US electric-vehicle, energy-storage and autonomy/AI company listed on NASDAQ."
     BMRN: "BioMarin Pharmaceutical Inc. (BMRN): US biotechnology company developing therapies for rare genetic diseases, listed on NASDAQ."
 
+# TradeAgent (TradingAgents, commit a438acd). Embedder dùng chung với investor.embedder.
+tradeagent:
+  max_debate_rounds: 1 # mặc định của TradingAgents
+  max_risk_rounds: 1 # mặc định của TradingAgents
+  memory_top_k: 2 # bản gốc: n_matches=2
+  news_days: 5 # bản gốc: 7 ngày lịch = khoảng 5 ngày giao dịch
+  report_words: 250 # lựa chọn của ta, để vừa context 16k
+  debate_words: 150 # lựa chọn của ta
+  reflection_words: 150 # lựa chọn của ta
+  max_tokens: 2048 # chặn model viết không dừng; bình thường không chạm tới
+  embed_max_tokens: 4096
+  warmup_start: null # null = đủ 90 ngày; đặt ngày để chạy thử hoặc rút ngắn
+
 # Siêu tham số theo Table 2 của paper (dùng ở các bước sau)
 agent:
   temperature: 0.5

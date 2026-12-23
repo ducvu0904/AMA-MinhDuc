@@ -75,7 +75,7 @@ def format_obs(obs):
     )
 
 
-def ask_decision(messages, backbone, temperature, retries):
+def ask_decision(messages, backbone, temperature, retries, max_tokens=None):
     """
     Gọi LLM với messages, bóc quyết định. Nếu không bóc được thì nhắc lại định dạng và hỏi lại,
     tối đa `retries` lần (Table 2: retry times = 3). Hết lượt mà vẫn không được -> HOLD.
@@ -88,6 +88,10 @@ def ask_decision(messages, backbone, temperature, retries):
 
     Trả về dict {"action", "raw", "parse_ok", "attempts", "completion_tokens", "reasoning_chars"}.
     Hai khoá cuối là tổng của mọi lần gọi trong ngày, để kiểm tra model có đang suy nghĩ ngầm không.
+
+    max_tokens: giới hạn độ dài MỖI lần trả lời; None = không gửi giới hạn (Vanilla, InvestorAgent).
+    Chỉ khi khác None, dict trả về có thêm khoá "truncated": True nếu có ít nhất một lần gọi chạm max_tokens
+    (so số token của từng lần, không so tổng), kể cả khi vẫn đọc được quyết định.
     """
     msgs = list(
         messages
@@ -101,15 +105,21 @@ def ask_decision(messages, backbone, temperature, retries):
 
     raw = ""
     tokens, reasoning = 0, 0
+    # Dict rỗng khi không có giới hạn, để kết quả của Vanilla và InvestorAgent giữ nguyên các khoá cũ
+    limit_info = {} if max_tokens is None else {"truncated": False}
     for attempt in range(1, retries + 1):
         raw = llm_client.chat(
             msgs,
             model=backbone["model"],
             provider=backbone["provider"],
             temperature=temperature,
+            max_tokens=max_tokens,
             reasoning_effort=backbone.get("reasoning_effort"),
         )
-        tokens += llm_client.LAST_CALL["completion_tokens"] or 0
+        call_tokens = llm_client.LAST_CALL["completion_tokens"] or 0
+        if max_tokens is not None and call_tokens >= max_tokens:
+            limit_info["truncated"] = True
+        tokens += call_tokens
         reasoning += llm_client.LAST_CALL["reasoning_chars"]
         action = parse_decision(raw)
         if action:
@@ -120,6 +130,7 @@ def ask_decision(messages, backbone, temperature, retries):
                 "attempts": attempt,
                 "completion_tokens": tokens,
                 "reasoning_chars": reasoning,
+                **limit_info,
             }
         # Sai định dạng: đưa câu trả lời vừa rồi vào lịch sử và nhắc lại yêu cầu
         reminder = DECISION_FORMAT_REMINDER + (
@@ -136,6 +147,7 @@ def ask_decision(messages, backbone, temperature, retries):
         "attempts": retries,
         "completion_tokens": tokens,
         "reasoning_chars": reasoning,
+        **limit_info,
     }
 
 
@@ -177,6 +189,13 @@ class BaseAgent:
         """
         Một ngày warm-up. obs CÓ trường "future" (giá ngày giao dịch kế tiếp): agent được thấy kết quả để học.
         Trả về dict (sẽ được ghi vào log), hoặc None. Mặc định không làm gì.
+        """
+        return None
+
+    def pop_trace(self):
+        """
+        Trả về dict ghi lại chi tiết ngày vừa chạy (runner ghi ra <out>/traces/) rồi xoá nó khỏi agent.
+        Mặc định None = không có trace, runner không ghi gì. TradeAgent viết lại hàm này.
         """
         return None
 

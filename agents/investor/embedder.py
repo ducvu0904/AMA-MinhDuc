@@ -171,7 +171,7 @@ class SentenceTransformerEmbedder:
         return _l2_normalize(np.asarray(vectors, dtype=np.float32))   # float16 trên GPU -> đổi về float32
 
 
-def make_embedder(name, query_instruction=None, device=None):
+def make_embedder(name, query_instruction=None, device=None, max_seq_length=1024):
     """
     Tạo embedder theo tên trong config (cfg["investor"]["embedder"]).
 
@@ -179,9 +179,12 @@ def make_embedder(name, query_instruction=None, device=None):
         name: "hashing" -> HashingEmbedder(dim=256); tên khác -> SentenceTransformerEmbedder(name).
         query_instruction: instruction cho câu truy vấn (chỉ dùng với model thật; None = không có).
         device: "cuda" / "cpu" / None (tự chọn).
+        max_seq_length: số token tối đa mỗi đoạn văn, phần dài hơn bị cắt (chỉ dùng với model thật).
     Trả về:
         đối tượng có hàm encode(texts) và encode_query(texts) -> np.ndarray (n, dim).
     """
     if name == "hashing":
         return HashingEmbedder(dim=256)
-    return SentenceTransformerEmbedder(name, query_instruction=query_instruction, device=device)
+    return SentenceTransformerEmbedder(
+        name, query_instruction=query_instruction, device=device, max_seq_length=max_seq_length
+    )
