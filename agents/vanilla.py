@@ -18,17 +18,17 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import yaml  # noqa: E402
-from core.base_agent import BaseAgent, ask_decision, format_obs  # noqa: E402
-from core.prompts import DECISION_SYSTEM  # noqa: E402
+from core.base_agent import BaseAgent, ask_decision, format_obs, format_system  # noqa: E402
 
 
 class VanillaAgent(BaseAgent):
     """Một lần gọi LLM mỗi ngày: system prompt định nghĩa Buy/Sell/Hold + dữ liệu của ngày đó."""
+
     name = "Vanilla"
 
     def decide(self, obs):
         messages = [
-            {"role": "system", "content": DECISION_SYSTEM},
+            {"role": "system", "content": format_system(obs)},
             {"role": "user", "content": format_obs(obs)},
         ]
         return ask_decision(messages, self.backbone, self.temperature, self.retries)
@@ -40,12 +40,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--symbol", default="TSLA")
     parser.add_argument("--date", default="2026-09-01")
-    parser.add_argument("--backbone", default=None, help="backbone name in config.yaml (default: the first one)")
+    parser.add_argument(
+        "--backbone",
+        default=None,
+        help="backbone name in config.yaml (default: the first one)",
+    )
     args = parser.parse_args()
 
     with open("config.yaml", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
-    backbone = args.backbone or next(iter(cfg["backbones"]))   # next(iter(dict)) = khoá đầu tiên của dict
+    backbone = args.backbone or next(
+        iter(cfg["backbones"])
+    )  # next(iter(dict)) = khoá đầu tiên của dict
 
     with open(f"data/processed/dataset/{args.symbol}.json", encoding="utf-8") as f:
         dataset = json.load(f)
@@ -58,4 +64,6 @@ if __name__ == "__main__":
     print("\n===== LLM ANSWER =====")
     out = agent.decide(obs)
     print(out["raw"])
-    print(f"\n==> {out['action']}  (parse_ok={out['parse_ok']}, tries={out['attempts']})")
+    print(
+        f"\n==> {out['action']}  (parse_ok={out['parse_ok']}, tries={out['attempts']})"
+    )

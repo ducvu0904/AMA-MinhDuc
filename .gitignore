@@ -14,3 +14,4 @@ __pycache__/
 
 # Personal overnight run script
 /overnight.sh
+/overnight_v2.sh

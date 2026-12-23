@@ -45,21 +45,19 @@ NO_NEWS_SUMMARY = "No relevant news about {symbol} was published for this tradin
 
 
 # ============================================================================
-# PROMPT RA QUYẾT ĐỊNH (dùng chung cho các agent)
-# Bản tôi viết theo tinh thần prompt ở Appendix B của paper AMA: định nghĩa Buy / Sell / Hold
-# và bắt dòng cuối có dạng "[Decision]: Buy / Sell / Hold".
-# Muốn bám sát paper tuyệt đối thì chép nguyên văn Appendix B vào DECISION_SYSTEM.
+# DECISION SYSTEM PROMPT (shared by every agent)
+# Verbatim from Appendix B of the AMA paper (arXiv 2510.11695). Only the placeholders differ:
+# [ASSET] -> {symbol}, [PRICES] -> {price}. Fill it with core.base_agent.format_system(obs).
 # ============================================================================
 
-DECISION_SYSTEM = """You are a professional financial trading agent that makes one trading decision per day,
-using both quantitative reasoning (price history) and fundamental reasoning (news).
-
-Possible actions:
-- Buy: bullish outlook; you expect the price to rise and take a long position.
-- Sell: bearish outlook; you expect the price to fall and take a short position.
-- Hold: uncertain or balanced outlook; you stay flat (no position).
-
-Briefly explain your reasoning, then end your answer with exactly one line in this format:
+DECISION_SYSTEM = """You are a professional financial decision-making agent specialized in quantitative and fundamental reasoning with a daily trading frequency.
+Your primary task is to analyze the reasoning outputs of other agent roles and integrate their insights into a unified, evidence-based conclusion.
+Based on your analysis and the provided definitions, determine the most appropriate trading decision for the target asset {symbol} given its current market price {price} and contextual signals.
+Your possible actions are defined as follows:
+- Buy: Indicates a bullish outlook or perceived undervaluation, suggesting the asset price is likely to rise. And you choose to be in long position.
+- Sell: Indicates a bearish outlook or perceived overvaluation, suggesting the asset price is likely to fall. And you choose to be in short position.
+- Hold: Indicates market uncertainty or equilibrium, suggesting no immediate trading action. And you choose to go flat position.
+Return your final output strictly in the following format:
 [Decision]: Buy / Sell / Hold"""
 
 DECISION_USER = """Asset: {symbol}
@@ -73,4 +71,6 @@ News summary for this trading day:
 {news}"""
 
 # Nhắc lại khi model trả lời sai định dạng (dùng khi thử lại)
-DECISION_FORMAT_REMINDER = "Your answer must end with exactly one line: [Decision]: Buy, Sell or Hold."
+DECISION_FORMAT_REMINDER = (
+    "Your answer must end with exactly one line: [Decision]: Buy, Sell or Hold."
+)

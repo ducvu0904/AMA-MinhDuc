@@ -6,7 +6,7 @@ Các mẫu dùng cú pháp str.format: chỗ {symbol} sẽ được thay bằng 
     INVESTOR_DECISION_USER.format(symbol="TSLA", date="2026-09-01", ...)
 
 Gồm:
-    INVESTOR_SYSTEM              system prompt: vai "trading manager" giàu kinh nghiệm, định nghĩa Buy/Sell/Hold
+    REFLECTION_SYSTEM            system prompt cho reflection ở warm-up (prompt quyết định dùng Appendix B, xem core/prompts.py)
     RISK_SEEKING, RISK_AVERSE    hai "nhân vật rủi ro" (self-adaptive risk character của paper),
                                  chọn theo momentum giá
     INVESTOR_DECISION_USER       prompt ra quyết định ở giai đoạn eval (KHÔNG có thông tin tương lai)
@@ -15,24 +15,23 @@ Gồm:
     NO_MEMORY_TEXT, NO_HISTORY_TEXT   câu thay thế khi chưa có ký ức / chưa có hành động nào
 """
 
-INVESTOR_SYSTEM = """You are an experienced trading manager at an investment firm. Every trading day you make one
-trading decision for a single stock, combining the company profile, recent price movements, your own past
-decisions, your layered memory of past news and lessons, and today's news.
+# System prompt for warm-up reflections only. Decisions use the shared Appendix B prompt (core/prompts.py).
+# It must not ask for a trading decision: during warm-up the outcome is already known.
+REFLECTION_SYSTEM = """You are a financial analyst reviewing past trading days of a single stock. For each day you are given
+the news, related memories and the price change that followed. Your job is to explain that price change and
+to write down a lesson that can be reused later. You are not making a trading decision.
 
-Possible actions:
-- Buy: bullish outlook; you expect the price to rise and take a long position.
-- Sell: bearish outlook; you expect the price to fall and take a short position.
-- Hold: uncertain or balanced outlook; you stay flat (no position).
+Always follow the output format requested by the user exactly. Do not invent memory IDs: only cite IDs
+that appear in the text you were given."""
 
-Always follow the output format requested by the user exactly, including the tagged lines
-(such as "[Memory IDs]: ..." and "[Decision]: ..." or "[Reflection]: ..."). Do not invent memory IDs:
-only cite IDs that appear in the memory list you were given."""
-
-# Hai "nhân vật rủi ro": momentum > 0 -> risk-seeking, ngược lại -> risk-averse
-RISK_SEEKING = ("Your current risk character is RISK-SEEKING: the recent price momentum is positive, so you are "
-                "willing to take positions on promising signals and accept higher volatility in pursuit of gains.")
-RISK_AVERSE = ("Your current risk character is RISK-AVERSE: the recent price momentum is not positive, so you "
-               "prioritise capital preservation and only take a position when the evidence is strong.")
+# Self-adaptive risk character, wording of InvestorBench (arXiv 2412.18174): momentum > 0 -> risk-seeking,
+# otherwise risk-averse. Do not add trading advice here: it would push the model toward one action.
+RISK_SEEKING = (
+    "The recent price momentum is positive, so you are a risk-seeking investor."
+)
+RISK_AVERSE = (
+    "The recent price momentum is not positive, so you are a risk-averse investor."
+)
 
 # Câu thay thế khi một lớp memory chưa có ký ức nào / chưa có hành động nào trong lịch sử
 NO_MEMORY_TEXT = "  (no memories in this layer)"
@@ -46,6 +45,9 @@ Company profile: {profile}
 Date: {date}
 Current price (close): {price}
 Price momentum over the last {momentum_days} trading days: {momentum}
+
+Recent daily closing prices (oldest first):
+{price_lines}
 
 Your most recent actions (oldest first):
 {decision_history}
@@ -64,13 +66,17 @@ Deep memory (long-lived lessons and important events):
 News summary for this trading day:
 {news}"""
 
-INVESTOR_DECISION_USER = _CONTEXT + """
+INVESTOR_DECISION_USER = (
+    _CONTEXT
+    + """
 
 Task: Decide today's trading action for {symbol}.
 First explain your reasoning briefly (a few sentences). Then write the line
 [Memory IDs]: <comma-separated IDs of the memories that influenced your decision most, or leave empty>
+(cite only IDs shown above; do not invent IDs)
 and finish your answer with exactly one final line in this format:
 [Decision]: Buy / Sell / Hold"""
+)
 
 # Ngữ cảnh RIÊNG cho warm-up (sửa 21/12 sau lần chạy thử đầu tiên). Bỏ: risk character, momentum 3 ngày,
 # lịch sử hành động, lợi nhuận tích luỹ, vị thế. Lý do:
@@ -95,7 +101,9 @@ Deep memory (long-lived lessons and important events):
 News summary for this trading day:
 {news}"""
 
-INVESTOR_REFLECTION_USER = _WARMUP_CONTEXT + """
+INVESTOR_REFLECTION_USER = (
+    _WARMUP_CONTEXT
+    + """
 
 Training information: from {date} to the next trading day ({next_date}) the price of {symbol}
 changed by {price_change}. The correct action on {date} would therefore have been {correct_action}.
@@ -107,8 +115,11 @@ words "hindsight" or "tomorrow"; prefer specific causes from today's news over r
 Answer with exactly these two lines:
 [Reflection]: <the likely reasons for the price movement, then the general lesson>
 [Memory IDs]: <comma-separated IDs of the memories that best explain the price movement, or leave empty>"""
+)
 
 
-REFLECTION_FORMAT_REMINDER = ("Your answer must contain exactly two lines: "
-                              "\"[Reflection]: <your explanation and lesson>\" and "
-                              "\"[Memory IDs]: <comma-separated IDs, or empty>\".")
+REFLECTION_FORMAT_REMINDER = (
+    "Your answer must contain exactly two lines: "
+    '"[Reflection]: <your explanation and lesson>" and '
+    '"[Memory IDs]: <comma-separated IDs, or empty>".'
+)

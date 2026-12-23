@@ -79,6 +79,7 @@ investor:
   embedder_query_instruction: "Instruct: Given a stock's company profile and today's news, retrieve past news and trading lessons that are most useful for today's trading decision\nQuery:"
   embedder_device: null # null = tự chọn (có GPU thì dùng); "cpu" nếu GPU hết bộ nhớ
   top_k: 5 # số ký ức lấy ra từ MỖI lớp
+  memory_text_chars: 2000 # max characters of each memory in the prompt; enough for a 250-word news summary
   momentum_days: 3 # % thay đổi giá 3 ngày -> chọn tính cách risk-seeking / risk-averse
   seed: 0 # cho việc chọn ngẫu nhiên giá trị importance khởi tạo
   memory:

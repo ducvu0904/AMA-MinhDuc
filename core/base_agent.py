@@ -10,6 +10,7 @@ thay agent khác chỉ cần đổi tên class, không sửa vòng lặp backtes
 
 File này cũng có các hàm dùng chung:
     parse_decision    bóc "BUY"/"SELL"/"HOLD" từ chữ LLM trả về
+    format_system     điền mã và giá vào system prompt chung (Appendix B)
     format_obs        biến observation thành đoạn chữ cho prompt (KHÔNG BAO GIỜ dùng trường "future")
     ask_decision      gọi LLM, parse, thử lại nếu sai định dạng (Table 2: retry 3 lần)
 """
@@ -17,9 +18,17 @@ File này cũng có các hàm dùng chung:
 import re
 
 from core import llm_client
-from core.prompts import DECISION_FORMAT_REMINDER, DECISION_USER
+from core.prompts import DECISION_FORMAT_REMINDER, DECISION_SYSTEM, DECISION_USER
 
 ACTIONS = ("BUY", "SELL", "HOLD")
+
+# "[Decision]: Buy", but not a list of options such as "Buy / Sell / Hold" or "Buy, Sell or Hold".
+# (?!...) = negative lookahead: reject the match if a separator and another action follow the first action.
+_DECISION_RE = re.compile(
+    r"\[?\s*decision\s*\]?\s*[:：]\s*\**\s*(buy|sell|hold)"
+    r"(?![ \t*]*(?:[/,|;&]|\bor\b|\band\b)[ \t*]*(?:or\b|and\b)?[ \t*]*(?:buy|sell|hold)\b)",
+    re.IGNORECASE,
+)
 
 
 def parse_decision(text):
@@ -27,7 +36,9 @@ def parse_decision(text):
     Tìm dòng kiểu "[Decision]: Buy" trong câu trả lời (không phân biệt hoa/thường, có/không có ngoặc vuông,
     có/không có dấu ** in đậm). Lấy lần xuất hiện CUỐI, vì model có thể nhắc lại định dạng ở giữa bài.
 
-    Trả về "BUY", "SELL", "HOLD", hoặc None nếu không tìm thấy.
+    Bỏ qua dòng liệt kê nhiều lựa chọn ("Buy / Sell / Hold"): đó là model chép lại định dạng, không phải quyết định.
+
+    Trả về "BUY", "SELL", "HOLD", hoặc None nếu không còn quyết định hợp lệ nào (ask_decision sẽ hỏi lại LLM).
 
     Mẫu regex giải thích:
         \\[?\\s*decision\\s*\\]?   chữ "decision", có thể có [ ] bao quanh
@@ -35,8 +46,18 @@ def parse_decision(text):
         \\**\\s*                  có thể có ** của markdown
         (buy|sell|hold)          phần cần lấy
     """
-    matches = re.findall(r"\[?\s*decision\s*\]?\s*[:：]\s*\**\s*(buy|sell|hold)", text or "", flags=re.IGNORECASE)
-    return matches[-1].upper() if matches else None   # [-1] = phần tử cuối
+    matches = _DECISION_RE.findall(text or "")
+    return matches[-1].upper() if matches else None  # [-1] = phần tử cuối
+
+
+def format_system(obs):
+    """Fill the shared Appendix B system prompt with the symbol and price of this day."""
+    return DECISION_SYSTEM.format(symbol=obs["symbol"], price=f"{obs['price']:.2f}")
+
+
+def format_price_lines(obs):
+    """Recent closing prices, one line per day (oldest first): "  2026-08-25: 340.12"."""
+    return "\n".join(f"  {d}: {p:.2f}" for d, p in obs["history_price"])
 
 
 def format_obs(obs):
@@ -45,11 +66,12 @@ def format_obs(obs):
     Chỉ đọc các trường được phép: symbol, date, price, history_price, news.
     KHÔNG đọc "future" -> agent không bao giờ thấy giá tương lai qua prompt này.
     """
-    # Mỗi ngày giá một dòng: "  2026-08-25: 340.12"
-    price_lines = "\n".join(f"  {d}: {p:.2f}" for d, p in obs["history_price"])
     return DECISION_USER.format(
-        symbol=obs["symbol"], date=obs["date"], price=f"{obs['price']:.2f}",
-        price_lines=price_lines, news=obs["news"] or "No news available.",
+        symbol=obs["symbol"],
+        date=obs["date"],
+        price=f"{obs['price']:.2f}",
+        price_lines=format_price_lines(obs),
+        news=obs["news"] or "No news available.",
     )
 
 
@@ -67,28 +89,54 @@ def ask_decision(messages, backbone, temperature, retries):
     Trả về dict {"action", "raw", "parse_ok", "attempts", "completion_tokens", "reasoning_chars"}.
     Hai khoá cuối là tổng của mọi lần gọi trong ngày, để kiểm tra model có đang suy nghĩ ngầm không.
     """
-    msgs = list(messages)   # list(...) tạo bản sao, để thêm tin nhắn mà không sửa list gốc
+    msgs = list(
+        messages
+    )  # list(...) tạo bản sao, để thêm tin nhắn mà không sửa list gốc
     if backbone.get("no_think"):
         # Thêm "/no_think" vào cuối tin nhắn user cuối cùng (lệnh riêng của Qwen3)
-        msgs[-1] = {**msgs[-1], "content": msgs[-1]["content"] + " /no_think"}   # {**d, k: v}: copy dict d rồi sửa khoá k
+        msgs[-1] = {
+            **msgs[-1],
+            "content": msgs[-1]["content"] + " /no_think",
+        }  # {**d, k: v}: copy dict d rồi sửa khoá k
 
     raw = ""
     tokens, reasoning = 0, 0
     for attempt in range(1, retries + 1):
-        raw = llm_client.chat(msgs, model=backbone["model"], provider=backbone["provider"],
-                              temperature=temperature, reasoning_effort=backbone.get("reasoning_effort"))
+        raw = llm_client.chat(
+            msgs,
+            model=backbone["model"],
+            provider=backbone["provider"],
+            temperature=temperature,
+            reasoning_effort=backbone.get("reasoning_effort"),
+        )
         tokens += llm_client.LAST_CALL["completion_tokens"] or 0
         reasoning += llm_client.LAST_CALL["reasoning_chars"]
         action = parse_decision(raw)
         if action:
-            return {"action": action, "raw": raw, "parse_ok": True, "attempts": attempt,
-                    "completion_tokens": tokens, "reasoning_chars": reasoning}
+            return {
+                "action": action,
+                "raw": raw,
+                "parse_ok": True,
+                "attempts": attempt,
+                "completion_tokens": tokens,
+                "reasoning_chars": reasoning,
+            }
         # Sai định dạng: đưa câu trả lời vừa rồi vào lịch sử và nhắc lại yêu cầu
-        reminder = DECISION_FORMAT_REMINDER + (" /no_think" if backbone.get("no_think") else "")
-        msgs = msgs + [{"role": "assistant", "content": raw},
-                       {"role": "user", "content": reminder}]
-    return {"action": "HOLD", "raw": raw, "parse_ok": False, "attempts": retries,
-            "completion_tokens": tokens, "reasoning_chars": reasoning}
+        reminder = DECISION_FORMAT_REMINDER + (
+            " /no_think" if backbone.get("no_think") else ""
+        )
+        msgs = msgs + [
+            {"role": "assistant", "content": raw},
+            {"role": "user", "content": reminder},
+        ]
+    return {
+        "action": "HOLD",
+        "raw": raw,
+        "parse_ok": False,
+        "attempts": retries,
+        "completion_tokens": tokens,
+        "reasoning_chars": reasoning,
+    }
 
 
 class BaseAgent:
@@ -101,6 +149,7 @@ class BaseAgent:
         backbone:      dict cấu hình của backbone đó
         temperature, retries: theo mục agent trong config.yaml (Table 2)
     """
+
     name = "Base"
     # Agent có học ở giai đoạn warm-up không. False (Vanilla): runner bỏ qua warm-up cho đỡ tốn thời gian.
     # True (InvestorAgent): runner gọi warmup(obs) cho mỗi ngày warm-up, obs CÓ trường "future".
@@ -114,7 +163,7 @@ class BaseAgent:
 
     def decide(self, obs):
         """Nhận observation của ngày t, trả về dict có khoá "action". Agent con phải tự viết hàm này."""
-        raise NotImplementedError   # báo lỗi nếu agent con quên viết decide
+        raise NotImplementedError  # báo lỗi nếu agent con quên viết decide
 
     def update(self, obs, action, realized_return):
         """
